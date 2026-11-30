@@ -14,8 +14,9 @@ import com.ladysparks.ttaenggrang.domain.stock.repository.StockTransactionReposi
 import com.ladysparks.ttaenggrang.domain.student.entity.Student;
 import com.ladysparks.ttaenggrang.domain.student.repository.StudentRepository;
 import com.ladysparks.ttaenggrang.domain.teacher.dto.StudentStockTransactionDTO;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 
 @Service
+@Slf4j
 @RequiredArgsConstructor
 public class StockTransactionService {
 
@@ -57,11 +59,6 @@ public class StockTransactionService {
             throw new IllegalArgumentException("0 이하 수량은 매수할 수 없습니다.");
         }
 
-        // 남은 수량 확인
-        if (stock.getRemain_qty() < shareCount) {
-            throw new IllegalArgumentException("남은 수량이 부족합니다.");
-        }
-
         // 주식 현재 가격 가져오기
         int price_per = stock.getPrice_per();
         if (price_per <= 0) {
@@ -71,9 +68,13 @@ public class StockTransactionService {
         // 총 금액 계산
         int totalAmount = price_per * shareCount;
 
-        // 로그로 값 확인
-        System.out.println("현재 주식 가격: " + price_per);
-        System.out.println("총 구매 금액: " + totalAmount);
+        log.debug("매수 요청: stockId={}, studentId={}, price={}, total={}", stockId, studentId, price_per, totalAmount);
+
+        // 재고 차감: 확인과 차감을 DB UPDATE 한 문장으로 처리한다. (동시에 사도 재고가 음수가 되지 않는다)
+        // 아래 은행 처리에서 실패하면 같은 트랜잭션이라 이 차감도 함께 취소된다.
+        if (stockRepository.decreaseRemainQty(stockId, shareCount) == 0) {
+            throw new IllegalArgumentException("남은 수량이 부족합니다.");
+        }
 
         // 은행 계좌에서 금액 차감 (API 호출)
         Long bankAccountId = student.getBankAccount().getId();
@@ -87,11 +88,7 @@ public class StockTransactionService {
 
         // 은행 서비스에서 받은 최종 잔액 확인
         int balanceAfter = bankTransactionDTO.getBalanceAfter();
-        System.out.println("주식 매수 완료, 남은 잔액: " + balanceAfter);
-
-        // 주식의 재고 수량 차감
-        stock.setRemain_qty(stock.getRemain_qty() - shareCount);
-        stockRepository.save(stock);
+        log.debug("주식 매수 완료, 남은 잔액: {}", balanceAfter);
 
         // 학생이 현재 보유한 해당 주식 수량 조회
         Integer owned_qty = stockTransactionRepository.findTotalSharesByStudentAndStock(studentId, stockId.intValue(), TransactionType.BUY);
@@ -114,10 +111,6 @@ public class StockTransactionService {
         transaction.setPurchase_prc(price_per); // 현재 가격을 그대로 저장
 
         stockTransactionRepository.save(transaction);
-
-        // 주식의 현재 가격을 업데이트
-        stock.setPrice_per(price_per);
-        stockRepository.save(stock);
 
         return StockTransactionDTO.fromEntity(transaction, updatedOwnedQty);
     }
@@ -155,10 +148,7 @@ public class StockTransactionService {
         // 현재 보유량 = 총 매수량 - 총 매도량
         int owned_qty = totalBought - totalSold;
 
-        // 로그로 확인해보세요
-        System.out.println("Total Bought: " + totalBought);
-        System.out.println("Total Sold: " + totalSold);
-        System.out.println("Owned Qty (totalBought - totalSold): " + owned_qty);
+        log.debug("매도 전 보유량: bought={}, sold={}, owned={}", totalBought, totalSold, owned_qty);
 
         // 보유량보다 더 많이 매도하려는 경우 예외 발생
         if (owned_qty < shareCount) {
@@ -174,9 +164,7 @@ public class StockTransactionService {
         // 총 매도 금액 계산
         int totalAmount = price_per * shareCount;
 
-        // 로그 확인
-        System.out.println("현재 주식 가격: " + price_per);
-        System.out.println("총 매도 금액: " + totalAmount);
+        log.debug("매도 요청: stockId={}, studentId={}, price={}, total={}", stockId, studentId, price_per, totalAmount);
 
         // 은행 계좌에서 금액 차감 (API 호출)
         Long bankAccountId = student.getBankAccount().getId();
@@ -190,10 +178,10 @@ public class StockTransactionService {
 
         // 은행 서비스에서 받은 최종 잔액 확인
         int balanceAfter = bankTransactionDTO.getBalanceAfter();
-        System.out.println("주식 매도 완료, 남은 잔액: " + balanceAfter);
+        log.debug("주식 매도 완료, 남은 잔액: {}", balanceAfter);
 
-        stock.setRemain_qty(stock.getRemain_qty() + shareCount);
-        stockRepository.save(stock);
+        // 재고 복구: 읽고 더해 저장하지 않고 DB에서 바로 더한다.
+        stockRepository.increaseRemainQty(stockId, shareCount);
 
         int updatedOwnedQty = owned_qty - shareCount;
 

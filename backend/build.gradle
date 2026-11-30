@@ -51,6 +51,9 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-starter-test'
 	testImplementation 'org.springframework.security:spring-security-test'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	// 실제 Redis/MySQL 컨테이너로 동시성 테스트 (Docker 필요, 없으면 해당 테스트는 건너뜀)
+	testImplementation 'org.testcontainers:junit-jupiter:1.20.4'
+	testImplementation 'org.testcontainers:mysql:1.20.4'
 
 	// Spring security
 	implementation 'org.springframework.boot:spring-boot-starter-security'
