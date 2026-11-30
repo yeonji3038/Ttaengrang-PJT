@@ -15,7 +15,7 @@ import com.ladysparks.ttaenggrang.domain.stock.repository.StockRepository;
 import com.ladysparks.ttaenggrang.domain.teacher.dto.TeacherResponseDTO;
 import com.ladysparks.ttaenggrang.domain.teacher.entity.Teacher;
 import com.ladysparks.ttaenggrang.domain.teacher.service.TeacherService;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.coyote.BadRequestException;
@@ -45,49 +45,41 @@ public class StockMarketStatusService {
     private final EtfRepository etfRepository;
     private final EtfMarketStatusService etfMarketStatusService;
 
-    // 🕔 평일 09:00 자동 개장
+    /**
+     * 교사 한 명의 주식·ETF를 개장 처리한다. (09:00)
+     * 교사 단위로 트랜잭션을 나눠, 한 교사의 처리가 실패해도 다른 교사의 갱신이 롤백되지 않는다.
+     * 호출은 StockMarketBatchService가 맡는다. (같은 클래스 안에서 호출하면 트랜잭션이 적용되지 않는다)
+     */
     @Transactional
-    public void autoMarketOpen() {
-        for (TeacherResponseDTO teacher : teacherService.findAllTeachers()) {
-            Long teacherId = teacher.getId();
+    public void openMarketForTeacher(Long teacherId) {
+        // 주가 변동 반영
+        recordStockHistory(teacherId); // 어제의 거래량으로 가격 변동률 계산하고 STOCK_HISTORY 저장
+        updateStockPrices(teacherId); // STOCK_HISTORY 기반으로 현재 주가 갱신
 
-            // 주가 변동 반영
-            recordStockHistory(teacherId); // 어제의 거래량으로 가격 변동률 계산하고 STOCK_HISTORY 저장
-            updateStockPrices(teacherId); // STOCK_HISTORY 기반으로 현재 주가 갱신
+        // ETF 관련 로직 (EtfMarketStatusService에 정의되어 있는 메서드 호출)
+        etfMarketStatusService.recordEtfHistory(teacherId); // 어제의 거래량 기반 ETF 히스토리 기록
+        etfMarketStatusService.updateEtfPrices(teacherId);  // ETF 가격 갱신
 
+        StockMarketStatusDTO stockMarketStatusDTO = getStockMarketStatusByTeacherId(teacherId);
 
-            // ETF 관련 로직 (EtfMarketStatusService에 정의되어 있는 메서드 호출)
-            etfMarketStatusService.recordEtfHistory(teacherId); // 어제의 거래량 기반 ETF 히스토리 기록
-            etfMarketStatusService.updateEtfPrices(teacherId);  // ETF 가격 갱신
-
-
-
-            StockMarketStatusDTO stockMarketStatusDTO = getStockMarketStatusByTeacherId(teacherId);
-
-            // 교사 On -> 개장
-            // 교사 Off -> 폐장
-            if (stockMarketStatusDTO.isTeacherOn()) {
-                setStockMarketStatus(teacherId, true, true);
-            } else {
-                setStockMarketStatus(teacherId, false, false);
-            }
+        // 교사 On -> 개장
+        // 교사 Off -> 폐장
+        if (stockMarketStatusDTO.isTeacherOn()) {
+            setStockMarketStatus(teacherId, true, true);
+        } else {
+            setStockMarketStatus(teacherId, false, false);
         }
     }
 
-    // 🕔 평일 17:00 자동 폐장
+    /**
+     * 교사 한 명의 시장을 폐장 처리한다. (17:00)
+     */
     @Transactional
-    public void autoMarketClose() {
-        for (TeacherResponseDTO teacher : teacherService.findAllTeachers()) {
-            Long teacherId = teacher.getId();
+    public void closeMarketForTeacher(Long teacherId) {
+        StockMarketStatusDTO stockMarketStatusDTO = getStockMarketStatusByTeacherId(teacherId);
 
-            StockMarketStatusDTO stockMarketStatusDTO = getStockMarketStatusByTeacherId(teacherId);
-
-            // 무조건 폐장
-            setStockMarketStatus(teacherId, false, stockMarketStatusDTO.isTeacherOn());
-
-            // 오늘의 주식 거래량 조회 & 가격 변동량 계산 -> STOCK_HISTORY에 저장
-//            recordStockHistory(teacherId);
-        }
+        // 무조건 폐장
+        setStockMarketStatus(teacherId, false, stockMarketStatusDTO.isTeacherOn());
     }
 
     /**
@@ -120,13 +112,9 @@ public class StockMarketStatusService {
 
                 int newPrice = latestHistory.getPrice();
 
-                // stock 엔티티 업데이트
-                stockDTO.setTeacherId(teacherId);
-                stockDTO.setPricePerShare(newPrice);
-                stockDTO.setChangeRate(latestHistory.getPriceChangeRate());
-                stockDTO.setPriceChangeTime(LocalDateTime.now());
-
-                stockRepository.save(StockDTO.toEntity(stockDTO)); // 업데이트된 주식 정보 저장
+                // 가격 관련 컬럼만 직접 갱신한다. (엔티티 전체를 save하면 그 사이 바뀐 재고 등을 덮어쓴다)
+                stockRepository.updatePrice(stockDTO.getId(), newPrice,
+                        latestHistory.getPriceChangeRate(), LocalDateTime.now());
             }
         }
     }

@@ -8,7 +8,7 @@ import com.ladysparks.ttaenggrang.domain.etf.repository.EtfRepository;
 import com.ladysparks.ttaenggrang.domain.stock.dto.StockDTO;
 import com.ladysparks.ttaenggrang.domain.stock.repository.StockHistoryRepository;
 import com.ladysparks.ttaenggrang.domain.stock.service.StockService;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -91,13 +91,8 @@ public class EtfMarketStatusService {
             // ETF 가격 조정 (최소 1원 유지)
             int newPrice = Math.max(1, (int) Math.round(etfDTO.getPrice_per() * (1 + averageChangeRate / 100.0)));
 
-            // ETF DTO 업데이트
-            etfDTO.setPrice_per(newPrice);
-            etfDTO.setChangeRate((int) averageChangeRate);
-            etfDTO.setPriceChangeTime(latestChangeTime); // 가장 최근 주식 변동 시간 반영
-
-            // ETF 엔티티 업데이트 후 저장
-            etfRepository.save(EtfDTO.toEntity(etfDTO));
+            // 가격 관련 컬럼만 직접 갱신한다. (엔티티 전체를 save하면 그 사이 바뀐 재고 등을 덮어쓴다)
+            etfRepository.updatePrice(etfDTO.getId(), newPrice, (int) averageChangeRate, latestChangeTime);
         }
     }
     @Transactional

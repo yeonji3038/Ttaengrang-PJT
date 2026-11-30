@@ -14,14 +14,16 @@ import com.ladysparks.ttaenggrang.domain.etf.repository.EtfTransactionRepository
 import com.ladysparks.ttaenggrang.domain.student.entity.Student;
 import com.ladysparks.ttaenggrang.domain.student.repository.StudentRepository;
 import com.ladysparks.ttaenggrang.domain.teacher.dto.StudentEtfTransactionDTO;
-import jakarta.transaction.Transactional;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.*;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class EtfTransactionService {
@@ -53,11 +55,6 @@ public class EtfTransactionService {
             throw new IllegalArgumentException("0 이하 수량은 매수할 수 없습니다.");
         }
 
-        // 남은 수량 확인
-        if (etf.getRemain_qty() < shareCount) {
-            throw new IllegalArgumentException("남은 수량이 부족합니다.");
-        }
-
 
         // 주식 현재 가격 가져오기
         int price_per = etf.getPrice_per();
@@ -68,9 +65,13 @@ public class EtfTransactionService {
         // 총 금액 계산
         int totalAmount = price_per * shareCount;
 
-        // 로그로 값 확인
-        System.out.println("현재 주식 가격: " + price_per);
-        System.out.println("총 구매 금액: " + totalAmount);
+        log.debug("ETF 매수 요청: etfId={}, studentId={}, price={}, total={}", etfId, studentId, price_per, totalAmount);
+
+        // 재고 차감: 확인과 차감을 DB UPDATE 한 문장으로 처리한다. (동시에 사도 재고가 음수가 되지 않는다)
+        // 아래 은행 처리에서 실패하면 같은 트랜잭션이라 이 차감도 함께 취소된다.
+        if (etfRepository.decreaseRemainQty(etfId, shareCount) == 0) {
+            throw new IllegalArgumentException("남은 수량이 부족합니다.");
+        }
 
         //은행 계좌에서 금액 차감 (API 호출)
         Long bankAccountId = student.getBankAccount().getId();
@@ -85,12 +86,9 @@ public class EtfTransactionService {
 
         // 은행 서비스에서 받은 최종 잔액 확인
         int balanceAfter = bankTransactionDTO.getBalanceAfter();
-        System.out.println("ETF 매수 완료, 남은 잔액: " + balanceAfter);
+        log.debug("ETF 매수 완료, 남은 잔액: {}", balanceAfter);
 
 
-        // 주식의 재고 수량 차감
-        etf.setRemain_qty(etf.getRemain_qty() - shareCount);
-        etfRepository.save(etf);
 
 
         // 학생이 현재 보유한 해당 주식 수량 조회
@@ -165,8 +163,7 @@ public class EtfTransactionService {
         int totalAmount = price_per * shareCount;
 
         // 로그 확인
-        System.out.println("현재 주식 가격: " + price_per);
-        System.out.println("총 매도 금액: " + totalAmount);
+        log.debug("ETF 매도 요청: etfId={}, studentId={}, price={}, total={}", etfId, studentId, price_per, totalAmount);
 
 
         //은행 계좌에서 금액 차감 (API 호출)
@@ -182,11 +179,10 @@ public class EtfTransactionService {
 
         // 은행 서비스에서 받은 최종 잔액 확인
         int balanceAfter = bankTransactionDTO.getBalanceAfter();
-        System.out.println("ETF 매도 완료, 남은 잔액: " + balanceAfter);
+        log.debug("ETF 매도 완료, 남은 잔액: {}", balanceAfter);
 
 
-        etf.setRemain_qty(etf.getRemain_qty() + shareCount);
-        etfRepository.save(etf);
+        etfRepository.increaseRemainQty(etfId, shareCount);
 
 
         int updatedOwnedQty = owned_qty - shareCount;

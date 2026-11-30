@@ -3,11 +3,14 @@ package com.ladysparks.ttaenggrang.domain.stock.controller;
 import com.ladysparks.ttaenggrang.domain.stock.scheduler.StockMarketScheduler;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.annotation.Profile;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+// 운영(prod)에서는 개장/폐장 작업을 외부에서 직접 실행할 수 없도록 막는다.
+@Profile("!prod")
 @Tag(name = "Scheduler 테스트용")
 @RestController
 @RequestMapping("/admin/scheduler")
